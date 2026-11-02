@@ -41,8 +41,11 @@ const routes: Array<RouteRecordRaw> = [
 const router = createRouter({
     history: createWebHistory(),
     routes,
-    scrollBehavior() {
-        // 始终滚动到顶部
+    scrollBehavior(_to, _from, savedPosition) {
+        if (savedPosition) {
+            return savedPosition;
+        }
+        // 新页面导航滚动到顶部
         return { top: 0 };
     }
 });

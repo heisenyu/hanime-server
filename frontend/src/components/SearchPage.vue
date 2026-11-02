@@ -263,8 +263,8 @@
 </template>
 
 <script lang="ts">
-import {defineComponent, ref, reactive, onMounted, watch, computed, nextTick, onUnmounted} from 'vue';
-import {useRouter, useRoute} from 'vue-router';
+import {defineComponent, ref, reactive, onMounted, watch, computed, nextTick, onUnmounted, onActivated, onDeactivated} from 'vue';
+import {useRouter, useRoute, onBeforeRouteLeave} from 'vue-router';
 import {Search, Filter, Back, Loading, Close, RefreshRight} from '@element-plus/icons-vue';
 import {ElMessage} from 'element-plus';
 import VideoCard from './VideoCard.vue';
@@ -291,6 +291,10 @@ export default defineComponent({
     const isLoading = ref(false);
     const loadingMore = ref(false);
     const showAdvancedSearch = ref(false);
+
+    // 记录历史查询参数和滚动位置（用于后退时保活恢复）
+    const lastQueryString = ref('');
+    const savedScrollPosition = ref(0);
 
     // 搜索结果和选项
     const searchResults = ref<SearchResults>({
@@ -372,6 +376,19 @@ export default defineComponent({
 
     // 从URL参数初始化搜索状态
     const initFromUrlParams = () => {
+      // 仅在当前处于搜索路由时处理
+      if (route.name !== 'Search') return;
+
+      const currentQueryString = JSON.stringify(route.query);
+      // 如果参数与上次一致且已有结果，说明是从详情页返回，无需重复触发搜索
+      if (
+        currentQueryString === lastQueryString.value &&
+        (searchResults.value.basic_videos.length > 0 || searchResults.value.detailed_videos.length > 0)
+      ) {
+        return;
+      }
+      lastQueryString.value = currentQueryString;
+
       const query = route.query.query as string;
       const page = parseInt(route.query.page as string) || 1;
       const genre = route.query.genre as string;
@@ -436,6 +453,8 @@ export default defineComponent({
 
     // 执行搜索
     const handleSearch = async (updateUrl = true) => {
+      // 主动触发新搜索时，重置记录的滚动位置
+      savedScrollPosition.value = 0;
       // 重置页码
       currentPage.value = 1;
       searchResults.value = {
@@ -604,6 +623,8 @@ export default defineComponent({
 
     // 跳转到视频详情页
     const goToVideo = (videoId: string) => {
+      // 保存当前滚动条位置
+      savedScrollPosition.value = window.scrollY || document.documentElement.scrollTop || 0;
       router.push(`/video/${videoId}`);
     };
 
@@ -635,6 +656,31 @@ export default defineComponent({
     watch(() => searchResults.value, () => {
       setupInfiniteLoading();
     }, {deep: true});
+
+    // 离开路由前保存滚动位置
+    onBeforeRouteLeave(() => {
+      savedScrollPosition.value = window.scrollY || document.documentElement.scrollTop || 0;
+    });
+
+    // 从详情页返回激活时恢复滚动条和观察器
+    onActivated(() => {
+      setupInfiniteLoading();
+      if (savedScrollPosition.value > 0) {
+        nextTick(() => {
+          window.scrollTo({
+            top: savedScrollPosition.value,
+            behavior: 'instant' as ScrollBehavior
+          });
+        });
+      }
+    });
+
+    // 离开搜索页时断开无限滚动监听
+    onDeactivated(() => {
+      if (observer.value) {
+        observer.value.disconnect();
+      }
+    });
 
     // 添加生命周期钩子，处理标签导航的初始化和滑动
     onMounted(() => {

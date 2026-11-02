@@ -12,16 +12,22 @@ video_service = VideoService()
 
 
 @router.get("/home", response_model=HomeData)
-@lru_cache(maxsize=1, ttl=1800)  # 缓存10个结果，过期时间30分钟
+@lru_cache(maxsize=1, ttl=1800)  # 缓存1个结果，过期时间30分钟
 async def get_home_page():
     """获取首页数据，包括头图和推荐视频"""
-    return await video_service.get_home_data()
+    data = await video_service.get_home_data()
+    if data.error:
+        raise HTTPException(status_code=502, detail=data.error)
+    return data
 
 
 @router.get("/search_combination", response_model=SearchCombination)
 @lru_cache(maxsize=1, ttl=86400)  # 只缓存1个结果，过期时间24小时
-async def search_videos():
-    return await video_service.get_search_combination()
+async def get_search_combination():
+    combination = await video_service.get_search_combination()
+    if not combination.video_types and not combination.tags:
+        raise HTTPException(status_code=502, detail="获取搜索选项失败")
+    return combination
 
 
 def _search_key_builder(*args, **kwargs):

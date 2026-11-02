@@ -80,10 +80,25 @@ class LRUCache:
         }
 
 
+def _should_cache(result: Any, cache_condition: Optional[Callable[[Any], bool]] = None) -> bool:
+    """判断结果是否应该被缓存，避免缓存错误或空响应"""
+    if result is None:
+        return False
+    if cache_condition is not None:
+        return cache_condition(result)
+    # 检查常见模型或字典是否包含错误信息
+    if hasattr(result, "error") and getattr(result, "error"):
+        return False
+    if isinstance(result, dict) and result.get("error"):
+        return False
+    return True
+
+
 def lru_cache(
     maxsize: int = 128, 
     ttl: int = 3600, 
-    key_builder: Optional[Callable] = None
+    key_builder: Optional[Callable] = None,
+    cache_condition: Optional[Callable[[Any], bool]] = None
 ) -> Callable:
     """
     LRU缓存装饰器，支持设置过期时间和最大容量
@@ -92,6 +107,7 @@ def lru_cache(
         maxsize: 缓存最大容量，默认128
         ttl: 缓存过期时间（秒），默认3600秒（1小时）
         key_builder: 自定义缓存键生成函数，默认使用函数参数作为键
+        cache_condition: 自定义缓存条件函数，接收返回值，返回 True 才缓存
     
     Returns:
         装饰器函数
@@ -121,8 +137,11 @@ def lru_cache(
             logger.debug(f"缓存未命中: {func.__name__}, key={cache_key}")
             result = await func(*args, **kwargs)
             
-            # 存储结果到缓存
-            cache_instance.set(cache_key, result)
+            # 检查是否满足缓存条件（不缓存错误数据）
+            if _should_cache(result, cache_condition):
+                cache_instance.set(cache_key, result)
+            else:
+                logger.debug(f"结果包含错误或不满足缓存条件，跳过缓存: {func.__name__}, key={cache_key}")
             return result
         
         @functools.wraps(func)
@@ -147,8 +166,11 @@ def lru_cache(
             logger.debug(f"缓存未命中: {func.__name__}, key={cache_key}")
             result = func(*args, **kwargs)
             
-            # 存储结果到缓存
-            cache_instance.set(cache_key, result)
+            # 检查是否满足缓存条件（不缓存错误数据）
+            if _should_cache(result, cache_condition):
+                cache_instance.set(cache_key, result)
+            else:
+                logger.debug(f"结果包含错误或不满足缓存条件，跳过缓存: {func.__name__}, key={cache_key}")
             return result
         
         # 添加缓存控制方法到包装函数

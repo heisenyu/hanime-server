@@ -35,8 +35,8 @@
 </template>
 
 <script lang="ts">
-import {computed, defineComponent, onMounted, ref} from 'vue';
-import {useRouter} from 'vue-router';
+import {computed, defineComponent, onMounted, ref, onActivated, nextTick} from 'vue';
+import {useRouter, onBeforeRouteLeave} from 'vue-router';
 import {VideoApi} from '../api/video';
 import {HomeData} from '../types/video';
 import BannerSlider from '../components/BannerSlider.vue';
@@ -76,11 +76,14 @@ export default defineComponent({
       bubble_tea: homeData.value.bubble_tea_videos
     }));
 
+    const savedScrollPosition = ref(0);
+
     const fetchHomeData = async () => {
       homeData.value = await VideoApi.getHomeData();
     };
 
     const handleVideoClick = (videoId: string) => {
+      savedScrollPosition.value = window.scrollY || document.documentElement.scrollTop || 0;
       router.push(`/video/${videoId}`);
     };
 
@@ -89,6 +92,21 @@ export default defineComponent({
         router.push(`/search?${searchSuffix}`);
       }
     };
+
+    onBeforeRouteLeave(() => {
+      savedScrollPosition.value = window.scrollY || document.documentElement.scrollTop || 0;
+    });
+
+    onActivated(() => {
+      if (savedScrollPosition.value > 0) {
+        nextTick(() => {
+          window.scrollTo({
+            top: savedScrollPosition.value,
+            behavior: 'instant' as ScrollBehavior
+          });
+        });
+      }
+    });
 
     onMounted(fetchHomeData);
 

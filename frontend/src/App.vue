@@ -73,7 +73,11 @@ onMounted(() => {
     />
     
     <main class="app-content">
-      <router-view/>
+      <router-view v-slot="{ Component }">
+        <keep-alive :include="['SearchPage', 'HomePage']">
+          <component :is="Component" />
+        </keep-alive>
+      </router-view>
     </main>
 
     <footer class="app-footer">
