@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, Any, Dict
 from loguru import logger
 from pathlib import Path
 import logging
@@ -55,12 +55,48 @@ class Settings(BaseModel):
     DOWNLOAD_PROXY_URL: Optional[str] = os.getenv("DOWNLOAD_PROXY_URL", os.getenv("PROXY_URL"))
 
     CLOUDFLARE_BYPASS_SERVICE_URL: str = os.getenv("CLOUDFLARE_BYPASS_SERVICE_URL", "")
+    ENABLE_CF_KEEPALIVE: bool = os.getenv("ENABLE_CF_KEEPALIVE", "True").lower() in ("true", "1", "t")
+    CF_KEEPALIVE_INTERVAL: int = int(os.getenv("CF_KEEPALIVE_INTERVAL", "600"))
 
     # 日志设置
     LOG_PATH: Path = Path(os.getenv("LOG_PATH", str(backend_root / "logs")))
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
     LOG_FORMAT: str = "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
     USE_LOG_FILE: bool = os.getenv("USE_LOG_FILE", "False").lower() in ("true", "1", "t")
+
+
+def update_env_file(updates: dict[str, Any]) -> None:
+    """更新 .env 文件中的键值对，保持注释和结构完整"""
+    target_env = root_env_path if root_env_path.exists() else local_env_path
+    lines = []
+    if target_env.exists():
+        with open(target_env, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+
+    modified_keys = set()
+    new_lines = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key, _ = stripped.split("=", 1)
+            key = key.strip()
+            if key in updates:
+                new_lines.append(f"{key}={updates[key]}\n")
+                modified_keys.add(key)
+                continue
+        new_lines.append(line)
+
+    # 追加新配置项
+    if new_lines and not new_lines[-1].endswith("\n"):
+        new_lines[-1] = new_lines[-1] + "\n"
+
+    for key, val in updates.items():
+        if key not in modified_keys:
+            new_lines.append(f"{key}={val}\n")
+
+    with open(target_env, "w", encoding="utf-8") as f:
+        f.writelines(new_lines)
+    logger.info(f"已持久化更新配置到: {target_env}")
 
 
 settings = Settings()

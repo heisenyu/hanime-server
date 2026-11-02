@@ -32,6 +32,11 @@ const routes: Array<RouteRecordRaw> = [
         component: () => import('../views/Downloads.vue')
     },
     {
+        path: '/settings',
+        name: 'Settings',
+        component: () => import('../views/Settings.vue')
+    },
+    {
         path: '/:pathMatch(.*)*',
         name: 'NotFound',
         component: () => import('../views/NotFound.vue')

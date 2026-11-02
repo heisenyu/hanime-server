@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.endpoints import videos, downloads
+from app.api.endpoints import videos, downloads, settings
 from app.services.download_service import download_manager
 from app.config import logger
 
@@ -16,6 +16,12 @@ api_router.include_router(
     downloads.router,
     prefix="/downloads",
     tags=["下载"]
+)
+
+api_router.include_router(
+    settings.router,
+    prefix="/settings",
+    tags=["设置"]
 )
 
 @api_router.on_event("shutdown")

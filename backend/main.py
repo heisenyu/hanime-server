@@ -41,6 +41,9 @@ async def lifespan(app: FastAPI):
 
     log_proxy_status()
 
+    # 启动 Cloudflare Bypass 后台保活任务
+    cf_bypasser.start_keepalive()
+
     yield
 
     # 应用关闭时清理资源

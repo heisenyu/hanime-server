@@ -1,6 +1,7 @@
 from typing import Dict, Optional
 import httpx
 import time
+import asyncio
 from app.config import settings, logger
 
 
@@ -24,6 +25,7 @@ class CloudflareBypasser:
 
     def __init__(self):
         self._client: Optional[httpx.AsyncClient] = None
+        self._keepalive_task: Optional[asyncio.Task] = None
 
     @property
     async def client(self) -> httpx.AsyncClient:
@@ -33,10 +35,61 @@ class CloudflareBypasser:
         return self._client
 
     async def close(self):
-        """关闭 HTTP 客户端连接"""
+        """关闭 HTTP 客户端连接和保活任务"""
+        self.stop_keepalive()
         if self._client and not self._client.is_closed:
             await self._client.aclose()
             self._client = None
+
+    def start_keepalive(self):
+        """启动后台保活任务"""
+        if not settings.ENABLE_CF_KEEPALIVE or not settings.CLOUDFLARE_BYPASS_SERVICE_URL:
+            logger.info("Cloudflare Bypass 保活任务未启用或服务地址未配置")
+            return
+
+        self.stop_keepalive()
+        self._keepalive_task = asyncio.create_task(self._keepalive_loop())
+        logger.info(f"Cloudflare Bypass 保活任务已启动，心跳周期: {settings.CF_KEEPALIVE_INTERVAL}秒")
+
+    def stop_keepalive(self):
+        """停止后台保活任务"""
+        if self._keepalive_task and not self._keepalive_task.done():
+            self._keepalive_task.cancel()
+            self._keepalive_task = None
+            logger.info("Cloudflare Bypass 保活任务已停止")
+
+    async def _keepalive_loop(self):
+        """后台保活循环：定期探活以刷新并保持服务端 Cookie 有效"""
+        # 启动后先等待 5 秒，等待服务完全启动
+        await asyncio.sleep(5)
+        while True:
+            try:
+                if settings.CLOUDFLARE_BYPASS_SERVICE_URL:
+                    logger.debug("[CF 保活] 执行心跳探活...")
+                    content = await self.get_request(settings.HANIME_BASE_URL)
+                    if content and not self._is_cf_challenge(content):
+                        logger.info("[CF 保活] 心跳探活成功，Cookie 保持活跃")
+                    else:
+                        logger.warning("[CF 保活] 心跳探活未能获取正常内容，可能正在重试或网络异常")
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.warning(f"[CF 保活] 探活异常: {e}")
+
+            interval = max(60, settings.CF_KEEPALIVE_INTERVAL)
+            try:
+                await asyncio.sleep(interval)
+            except asyncio.CancelledError:
+                break
+
+    async def reload(self):
+        """配置热重载：清理旧连接并重启保活任务"""
+        logger.info("正在执行 CloudflareBypasser 热重载...")
+        if self._client and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
+        self.start_keepalive()
+        logger.info("CloudflareBypasser 热重载完成")
 
     def _build_bypass_url(self, target_url: str) -> tuple[str, str]:
         """
