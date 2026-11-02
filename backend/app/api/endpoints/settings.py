@@ -5,6 +5,7 @@ import httpx
 import time
 from app.config import settings, logger, update_env_file
 from app.utils.cloudflare_bypass import cf_bypasser
+from app.services.download_service import download_manager
 
 router = APIRouter()
 
@@ -21,6 +22,10 @@ class SettingsResponse(BaseModel):
     DOWNLOAD_PATH: str
     DB_PATH: str
     LOG_LEVEL: str
+    MAX_CONCURRENT_DOWNLOADS: int
+    DOWNLOAD_SPEED_LIMIT: int
+    AUTO_GROUP_BY_SERIES: bool
+    DEFAULT_DOWNLOAD_RESOLUTION: str
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -33,6 +38,10 @@ class SettingsUpdateRequest(BaseModel):
     CF_KEEPALIVE_INTERVAL: Optional[int] = None
     HANIME_BASE_URL: Optional[str] = None
     LOG_LEVEL: Optional[str] = None
+    MAX_CONCURRENT_DOWNLOADS: Optional[int] = None
+    DOWNLOAD_SPEED_LIMIT: Optional[int] = None
+    AUTO_GROUP_BY_SERIES: Optional[bool] = None
+    DEFAULT_DOWNLOAD_RESOLUTION: Optional[str] = None
 
 
 class TestProxyRequest(BaseModel):
@@ -59,6 +68,10 @@ async def get_settings():
         DOWNLOAD_PATH=str(settings.DOWNLOAD_PATH),
         DB_PATH=str(settings.DB_PATH),
         LOG_LEVEL=settings.LOG_LEVEL,
+        MAX_CONCURRENT_DOWNLOADS=settings.MAX_CONCURRENT_DOWNLOADS,
+        DOWNLOAD_SPEED_LIMIT=settings.DOWNLOAD_SPEED_LIMIT,
+        AUTO_GROUP_BY_SERIES=settings.AUTO_GROUP_BY_SERIES,
+        DEFAULT_DOWNLOAD_RESOLUTION=settings.DEFAULT_DOWNLOAD_RESOLUTION,
     )
 
 
@@ -102,6 +115,25 @@ async def update_settings(payload: SettingsUpdateRequest):
     if payload.LOG_LEVEL is not None:
         settings.LOG_LEVEL = payload.LOG_LEVEL.upper()
         env_updates["LOG_LEVEL"] = settings.LOG_LEVEL
+
+    if payload.MAX_CONCURRENT_DOWNLOADS is not None:
+        settings.MAX_CONCURRENT_DOWNLOADS = max(1, payload.MAX_CONCURRENT_DOWNLOADS)
+        env_updates["MAX_CONCURRENT_DOWNLOADS"] = str(settings.MAX_CONCURRENT_DOWNLOADS)
+        download_manager.update_concurrency_limit(settings.MAX_CONCURRENT_DOWNLOADS)
+
+    if payload.DOWNLOAD_SPEED_LIMIT is not None:
+        settings.DOWNLOAD_SPEED_LIMIT = max(0, payload.DOWNLOAD_SPEED_LIMIT)
+        env_updates["DOWNLOAD_SPEED_LIMIT"] = str(settings.DOWNLOAD_SPEED_LIMIT)
+
+    if payload.AUTO_GROUP_BY_SERIES is not None:
+        settings.AUTO_GROUP_BY_SERIES = payload.AUTO_GROUP_BY_SERIES
+        env_updates["AUTO_GROUP_BY_SERIES"] = str(payload.AUTO_GROUP_BY_SERIES)
+
+    if payload.DEFAULT_DOWNLOAD_RESOLUTION is not None:
+        res = payload.DEFAULT_DOWNLOAD_RESOLUTION.strip().lower()
+        if res in ("1080p", "720p", "480p"):
+            settings.DEFAULT_DOWNLOAD_RESOLUTION = res
+            env_updates["DEFAULT_DOWNLOAD_RESOLUTION"] = res
 
     # 1. 持久化写回 .env
     if env_updates:

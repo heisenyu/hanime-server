@@ -429,7 +429,8 @@ class VideoService:
             # 使用辅助方法提取标签
             tags = self._extract_tags(page_ele)
 
-            # 使用辅助方法提取系列视频
+            # 使用辅助方法提取系列视频与系列标题
+            series_title = self._extract_series_title(page_ele)
             series_videos = self._extract_series_videos(page_ele)
 
             # 使用辅助方法提取相关视频（两种类型）
@@ -450,6 +451,7 @@ class VideoService:
                 studio=video_studio,
                 video_type=video_type,
                 tags=tags,
+                series_title=series_title,
                 series_videos=series_videos,
                 basic_related_videos=basic_related_videos,
                 detailed_related_videos=detailed_related_videos
@@ -793,6 +795,26 @@ class VideoService:
                 related_videos.append(video_info)
 
         return self._dedup_by_id(related_videos)
+
+    def _extract_series_title(self, page_ele) -> Optional[str]:
+        """提取系列/播放列表名称"""
+        try:
+            # 优先从 playlist 标题提取
+            title_ele = page_ele.ele('xpath://*[@id="playlist-top-block"]//h4//a')
+            if not title_ele:
+                title_ele = page_ele.ele('xpath://*[@id="playlist-top-block"]//h4')
+            if not title_ele:
+                title_ele = page_ele.ele('xpath://div[contains(@class, "video-playlist-wrapper")]//h4//a')
+
+            if title_ele:
+                text = (title_ele.text or '').strip()
+                # 剔除 "清單" / "清单" 等前缀
+                text = re.sub(r'^(?:清單|清单)\s*', '', text)
+                if text:
+                    return to_simplified(text)
+        except Exception as e:
+            logger.warning(f"提取系列标题异常: {e}")
+        return None
 
     # 辅助方法，提取系列视频信息
     def _extract_series_videos(self, page_ele) -> List[VideoPreview]:

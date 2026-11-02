@@ -58,6 +58,12 @@ class Settings(BaseModel):
     ENABLE_CF_KEEPALIVE: bool = os.getenv("ENABLE_CF_KEEPALIVE", "True").lower() in ("true", "1", "t")
     CF_KEEPALIVE_INTERVAL: int = int(os.getenv("CF_KEEPALIVE_INTERVAL", "600"))
 
+    # 下载设置
+    MAX_CONCURRENT_DOWNLOADS: int = int(os.getenv("MAX_CONCURRENT_DOWNLOADS", "3"))
+    DOWNLOAD_SPEED_LIMIT: int = int(os.getenv("DOWNLOAD_SPEED_LIMIT", "0"))  # KB/s, 0表示不限速
+    AUTO_GROUP_BY_SERIES: bool = os.getenv("AUTO_GROUP_BY_SERIES", "True").lower() in ("true", "1", "t")
+    DEFAULT_DOWNLOAD_RESOLUTION: str = os.getenv("DEFAULT_DOWNLOAD_RESOLUTION", "1080p")
+
     # 日志设置
     LOG_PATH: Path = Path(os.getenv("LOG_PATH", str(backend_root / "logs")))
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")

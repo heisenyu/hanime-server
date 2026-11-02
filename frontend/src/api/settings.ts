@@ -12,6 +12,10 @@ export interface SettingsData {
   DOWNLOAD_PATH: string;
   DB_PATH: string;
   LOG_LEVEL: string;
+  MAX_CONCURRENT_DOWNLOADS: number;
+  DOWNLOAD_SPEED_LIMIT: number;
+  AUTO_GROUP_BY_SERIES: boolean;
+  DEFAULT_DOWNLOAD_RESOLUTION: string;
 }
 
 export interface TestResult {

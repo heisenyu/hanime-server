@@ -16,6 +16,33 @@ import aiofiles.os
 from urllib.parse import urlparse
 
 
+class TokenBucketLimiter:
+    """平滑令牌桶全局限速器"""
+    def __init__(self):
+        self._last_time = time.monotonic()
+        self._tokens = 0.0
+
+    async def consume(self, amount: int):
+        speed_limit_kb = getattr(settings, 'DOWNLOAD_SPEED_LIMIT', 0)
+        if speed_limit_kb <= 0:
+            return
+        rate = speed_limit_kb * 1024.0  # bytes per second
+        now = time.monotonic()
+        elapsed = now - self._last_time
+        self._last_time = now
+        # 允许最大累积 1 秒的流量
+        self._tokens = min(rate, self._tokens + elapsed * rate)
+
+        if self._tokens < amount:
+            needed = amount - self._tokens
+            sleep_time = needed / rate
+            await asyncio.sleep(sleep_time)
+            self._tokens = 0.0
+            self._last_time = time.monotonic()
+        else:
+            self._tokens -= amount
+
+
 class DownloadManager:
     """下载管理器"""
     
@@ -26,6 +53,12 @@ class DownloadManager:
         self.cancel_events: Dict[str, bool] = {}
         self.file_write_locks: Dict[str, asyncio.Lock] = {}  # 分段下载文件写入锁
         self.video_service = VideoService()
+        
+        # 任务并发与限速流控
+        concurrency = getattr(settings, "MAX_CONCURRENT_DOWNLOADS", 3)
+        self._task_semaphore = asyncio.Semaphore(concurrency)
+        self._current_concurrency_limit = concurrency
+        self.rate_limiter = TokenBucketLimiter()
         
         # 配置参数
         # chunk_size: 每次从HTTP连接读取的数据块大小，影响内存使用和请求频率
@@ -71,7 +104,13 @@ class DownloadManager:
         # 数据库路径
         self.db_path = settings.DB_PATH / "downloads.db"
 
-    
+    def update_concurrency_limit(self, new_limit: int):
+        """动态更新最大并发下载任务数"""
+        if new_limit > 0 and new_limit != self._current_concurrency_limit:
+            self._current_concurrency_limit = new_limit
+            self._task_semaphore = asyncio.Semaphore(new_limit)
+            logger.info(f"下载任务并发数已更新为: {new_limit}")
+
     async def init_db(self):
         """初始化数据库"""
         async with aiosqlite.connect(self.db_path) as conn:
@@ -227,81 +266,94 @@ class DownloadManager:
             # 创建下载目录
             os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
-            # 获取复用的HTTP客户端
-            client = await self.get_http_client(url)
-            
-            # 检查服务器是否支持范围请求
-            try:
-                # 使用较短的超时进行HEAD请求
-                head_timeout = min(5.0, self.timeout)
-                response = await client.head(url, timeout=head_timeout)
-                accept_ranges = response.headers.get("accept-ranges", "").lower() == "bytes"
-                total_size = int(response.headers.get("content-length", 0))
-                    
-                if total_size == 0:
-                    # 如果HEAD请求没有返回文件大小，尝试GET请求
-                    # 仅请求文件头部以获取大小信息
-                    headers = {"Range": "bytes=0-8191"}  # 只请求前8KB
-                    async with client.stream('GET', url, headers=headers) as response:
-                        # 检查是否支持范围请求
-                        if response.status_code == 206:
-                            accept_ranges = True
-                            content_range = response.headers.get("content-range", "")
-                            if content_range and "/*" in content_range:
-                                # 解析总大小
-                                try:
-                                    total_size = int(content_range.split("/")[1])
-                                except ValueError:
-                                    pass
-                            
-                        if total_size == 0:
-                            # 如果仍然无法获取大小，则完整请求一次（但不下载）
-                            async with client.stream('GET', url) as full_response:
-                                total_size = int(full_response.headers.get("content-length", 0))
-                                if total_size == 0:
-                                    raise Exception("无法获取文件大小")
-            except Exception as e:
-                raise Exception(f"获取文件信息失败: {str(e)}")
+            # 初始先进入排队状态并广播
+            self.active_downloads[video_id].status = DownloadStatus.PENDING
+            await self.update_db(video_id, status=DownloadStatus.PENDING)
+            await self.broadcast_progress(video_id)
 
-            # 检查文件是否已存在且完整
-            if os.path.exists(output_path) and not resume:
-                file_size = os.path.getsize(output_path)
-                if file_size == total_size:
-                    self.active_downloads[video_id].status = DownloadStatus.COMPLETED
-                    self.active_downloads[video_id].downloaded = file_size
-                    self.active_downloads[video_id].total_size = file_size
-                    await self.update_db(
-                        video_id,
-                        status=DownloadStatus.COMPLETED,
-                        downloaded=file_size,
-                        total_size=file_size,
-                        completed_at=datetime.now()
-                    )
-                    await self.broadcast_progress(video_id)
+            # 使用任务并发信号量控制并发下载数
+            async with self._task_semaphore:
+                # 检查排队期间是否已被用户取消
+                if self.cancel_events.get(video_id):
                     return
 
-            # 更新数据库中的总大小
-            if not resume:
-                await self.update_db(video_id, total_size=total_size)
-            
-            # 初始化或更新进度
-            self.active_downloads[video_id].total_size = total_size
-            self.active_downloads[video_id].status = DownloadStatus.DOWNLOADING
-            
-            # 动态确定是否使用分段下载及分段数量
-            use_segmented_download = accept_ranges and total_size > self.min_segment_size * 2
-            
-            # 使用自适应分段算法
-            optimal_segments = self.calculate_optimal_segments(total_size)
-            logger.info(f"文件大小: {total_size} 字节, 自适应计算最佳段数: {optimal_segments}")
-            
-            if use_segmented_download:
-                # 分段下载
-                await self.segmented_download(video_id, url, output_path, total_size, resume, optimal_segments)
-            else:
-                # 单线程下载
-                await self.simple_download(video_id, url, output_path, total_size, resume)
+                # 获取复用的HTTP客户端
+                client = await self.get_http_client(url)
                 
+                # 检查服务器是否支持范围请求
+                try:
+                    # 使用较短的超时进行HEAD请求
+                    head_timeout = min(5.0, self.timeout)
+                    response = await client.head(url, timeout=head_timeout)
+                    accept_ranges = response.headers.get("accept-ranges", "").lower() == "bytes"
+                    total_size = int(response.headers.get("content-length", 0))
+                        
+                    if total_size == 0:
+                        # 如果HEAD请求没有返回文件大小，尝试GET请求
+                        # 仅请求文件头部以获取大小信息
+                        headers = {"Range": "bytes=0-8191"}  # 只请求前8KB
+                        async with client.stream('GET', url, headers=headers) as response:
+                            # 检查是否支持范围请求
+                            if response.status_code == 206:
+                                accept_ranges = True
+                                content_range = response.headers.get("content-range", "")
+                                if content_range and "/*" in content_range:
+                                    # 解析总大小
+                                    try:
+                                        total_size = int(content_range.split("/")[1])
+                                    except ValueError:
+                                        pass
+                                
+                            if total_size == 0:
+                                # 如果仍然无法获取大小，则完整请求一次（但不下载）
+                                async with client.stream('GET', url) as full_response:
+                                    total_size = int(full_response.headers.get("content-length", 0))
+                                    if total_size == 0:
+                                        raise Exception("无法获取文件大小")
+                except Exception as e:
+                    raise Exception(f"获取文件信息失败: {str(e)}")
+
+                # 检查文件是否已存在且完整
+                if os.path.exists(output_path) and not resume:
+                    file_size = os.path.getsize(output_path)
+                    if file_size == total_size:
+                        self.active_downloads[video_id].status = DownloadStatus.COMPLETED
+                        self.active_downloads[video_id].downloaded = file_size
+                        self.active_downloads[video_id].total_size = file_size
+                        await self.update_db(
+                            video_id,
+                            status=DownloadStatus.COMPLETED,
+                            downloaded=file_size,
+                            total_size=file_size,
+                            completed_at=datetime.now()
+                        )
+                        await self.broadcast_progress(video_id)
+                        return
+
+                # 更新数据库中的总大小
+                if not resume:
+                    await self.update_db(video_id, total_size=total_size)
+                
+                # 初始化或更新进度并标记为正在下载
+                self.active_downloads[video_id].total_size = total_size
+                self.active_downloads[video_id].status = DownloadStatus.DOWNLOADING
+                await self.update_db(video_id, status=DownloadStatus.DOWNLOADING)
+                await self.broadcast_progress(video_id)
+                
+                # 动态确定是否使用分段下载及分段数量
+                use_segmented_download = accept_ranges and total_size > self.min_segment_size * 2
+                
+                # 使用自适应分段算法
+                optimal_segments = self.calculate_optimal_segments(total_size)
+                logger.info(f"文件大小: {total_size} 字节, 自适应计算最佳段数: {optimal_segments}")
+                
+                if use_segmented_download:
+                    # 分段下载
+                    await self.segmented_download(video_id, url, output_path, total_size, resume, optimal_segments)
+                else:
+                    # 单线程下载
+                    await self.simple_download(video_id, url, output_path, total_size, resume)
+                    
         except Exception as e:
             error_message = f"下载失败: {str(e)}"
             if video_id in self.active_downloads:
@@ -575,6 +627,9 @@ class DownloadManager:
                                 
                                 # 等待暂停事件
                                 await self.pause_events[video_id].wait()
+
+                                # 全局限速节流
+                                await self.rate_limiter.consume(len(chunk))
                                 
                                 buffer.extend(chunk)
                                 if len(buffer) >= self.buffer_size:
@@ -678,6 +733,9 @@ class DownloadManager:
 
                                 # 等待暂停事件
                                 await self.pause_events[video_id].wait()
+
+                                # 全局限速节流
+                                await self.rate_limiter.consume(len(chunk))
                                 
                                 buffer.extend(chunk)
                                 if len(buffer) >= self.buffer_size:
@@ -984,17 +1042,30 @@ class DownloadManager:
             if not best_url:
                 return {"status": "error", "message": "未找到有效的下载链接"}
             
-            # 优先使用副标题作为文件名，如果没有副标题则使用标题
-            if video_detail.subtitle:
-                filename = self._sanitize_filename(video_detail.subtitle)
+            # 文件名构建：如果有副标题且与标题不同，拼合两者（如：援助交配 1 ○○交配 第一話...）；否则使用副标题或标题
+            if video_detail.subtitle and video_detail.title and video_detail.subtitle.strip() != video_detail.title.strip():
+                raw_name = f"{video_detail.subtitle.strip()} {video_detail.title.strip()}"
             else:
-                filename = self._sanitize_filename(video_detail.title)
+                raw_name = video_detail.subtitle or video_detail.title or f"video_{video_id}"
             
-            # 确保文件名唯一
-            filename = f"{video_id}_{filename}.mp4"
+            clean_name = self._sanitize_filename(raw_name)
+            base_filename = f"{video_id}_{clean_name}.mp4"
+
+            # 系列自动分组：如果开启且包含系列名称，放入系列同名子目录；否则直接存根目录
+            if getattr(settings, "AUTO_GROUP_BY_SERIES", True) and video_detail.series_title:
+                clean_series = self._sanitize_filename(video_detail.series_title.strip())
+                if clean_series:
+                    series_folder = settings.DOWNLOAD_PATH / clean_series
+                    series_folder.mkdir(parents=True, exist_ok=True)
+                    filename = f"{clean_series}/{base_filename}"
+                else:
+                    filename = base_filename
+            else:
+                filename = base_filename
             
             # 创建下载记录
             file_path = settings.DOWNLOAD_PATH / filename
+            file_path.parent.mkdir(parents=True, exist_ok=True)
             
             # 预下载封面到本地（不阻塞主流程）
             # 如果下载失败也不影响视频下载，用户访问时会自动重试
@@ -1044,17 +1115,27 @@ class DownloadManager:
             return {"status": "error", "message": f"启动下载失败: {str(e)}"}
 
     def _get_best_stream_url(self, stream_urls):
-        """获取最佳视频流URL"""
+        """根据配置的默认分辨率偏好选择最佳视频流URL"""
         if not stream_urls:
             return None
             
-        # 优先选择高质量流
-        quality_priority = {"1080p": 1, "720p": 2, "480p": 3, "360p": 4, "240p": 5}
-        
-        # 由于stream_urls是VideoStreamUrl对象列表，我们需要通过属性访问
+        # 默认分辨率配置：1080p / 720p / 480p
+        default_res = getattr(settings, "DEFAULT_DOWNLOAD_RESOLUTION", "1080p").lower()
+        if not default_res.endswith("p"):
+            default_res = f"{default_res}p"
+
+        # 偏好降级顺序
+        priority_map = {
+            "1080p": ["1080p", "720p", "480p"],
+            "720p":  ["720p", "1080p", "480p"],
+            "480p":  ["480p", "720p", "1080p"],
+        }
+        order = priority_map.get(default_res, ["1080p", "720p", "480p"])
+        quality_weights = {res: idx for idx, res in enumerate(order)}
+
         sorted_streams = sorted(
             stream_urls, 
-            key=lambda x: quality_priority.get(x.quality.lower(), 999)
+            key=lambda x: quality_weights.get(x.quality.lower().strip(), 999)
         )
         
         return sorted_streams[0].url if sorted_streams else None

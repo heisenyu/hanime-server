@@ -236,13 +236,13 @@ const toggleSelection = () => {
   downloadStore.toggleSelection(props.download.video_id);
 };
 
-// 从文件名中提取有意义的名称（去掉视频ID前缀）
+// 从文件名中提取有意义的名称（去掉视频ID前缀与系列目录）
 const extractFilename = (filename: string): string => {
   if (!filename) return '';
-  
+  const base = filename.replace(/\\/g, '/').split('/').pop() || filename;
   // 文件名格式通常是 "videoID_实际名称.mp4"
-  const match = filename.match(/^[^_]+_(.+)\.mp4$/);
-  return match ? match[1] : filename;
+  const match = base.match(/^[^_]+_(.+)\.mp4$/);
+  return match ? match[1] : base.replace(/\.mp4$/, '');
 };
 
 // 计算属性：获取封面URL

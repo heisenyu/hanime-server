@@ -130,6 +130,69 @@
           </div>
         </div>
 
+        <!-- 视频下载与任务配置卡片 -->
+        <div class="settings-card">
+          <div class="card-header">
+            <div class="card-title">
+              <el-icon><Download /></el-icon>
+              <span>下载与任务配置</span>
+            </div>
+            <el-tag size="small" type="primary">
+              并发上限: {{ form.MAX_CONCURRENT_DOWNLOADS }} 任务
+            </el-tag>
+          </div>
+
+          <div class="card-body">
+            <el-form-item label="默认下载分辨率 (DEFAULT_DOWNLOAD_RESOLUTION)">
+              <div class="radio-row">
+                <el-radio-group v-model="form.DEFAULT_DOWNLOAD_RESOLUTION">
+                  <el-radio-button label="1080p">1080p 超清</el-radio-button>
+                  <el-radio-button label="720p">720p 高清</el-radio-button>
+                  <el-radio-button label="480p">480p 标清</el-radio-button>
+                </el-radio-group>
+                <span class="hint-text">若部分作品仅提供较低分辨率（如仅有 720p），将自动向下智能降级适配</span>
+              </div>
+            </el-form-item>
+
+            <el-divider />
+
+            <el-form-item label="按系列名称自动创建分组【新功能】 (AUTO_GROUP_BY_SERIES)">
+              <div class="switch-row">
+                <el-switch v-model="form.AUTO_GROUP_BY_SERIES" active-text="开启自动归档" inactive-text="保存在根目录" />
+                <span class="hint-text">开启后优先提取官方系列名称自动创建子文件夹；独立单集作品不进行分组</span>
+              </div>
+            </el-form-item>
+
+            <el-divider />
+
+            <div class="two-col-grid">
+              <el-form-item label="最大并发下载任务数 (MAX_CONCURRENT_DOWNLOADS)">
+                <el-input-number
+                  v-model="form.MAX_CONCURRENT_DOWNLOADS"
+                  :min="1"
+                  :max="10"
+                  :step="1"
+                  style="width: 160px;"
+                />
+                <div class="hint-text">超出并发限制的任务将进入排队队列，空闲后自动开始</div>
+              </el-form-item>
+
+              <el-form-item label="全局下载限速 (DOWNLOAD_SPEED_LIMIT)">
+                <div class="speed-limit-row">
+                  <el-input-number
+                    v-model="form.DOWNLOAD_SPEED_LIMIT"
+                    :min="0"
+                    :step="500"
+                    style="width: 160px;"
+                  />
+                  <span class="unit-text">KB/s</span>
+                </div>
+                <div class="hint-text">填写 0 表示不限制下载速度，建议按局域网带宽合理设定</div>
+              </el-form-item>
+            </div>
+          </div>
+        </div>
+
         <!-- 基础配置与系统路径展示卡片 -->
         <div class="settings-card">
           <div class="card-header">
@@ -192,7 +255,8 @@ import {
   Check,
   RefreshRight,
   CircleCheck,
-  CircleClose
+  CircleClose,
+  Download
 } from '@element-plus/icons-vue';
 import { SettingsApi, SettingsData, TestResult } from '../api/settings';
 
@@ -205,7 +269,8 @@ export default defineComponent({
     Check,
     RefreshRight,
     CircleCheck,
-    CircleClose
+    CircleClose,
+    Download
   },
   setup() {
     const loading = ref(true);
@@ -227,7 +292,11 @@ export default defineComponent({
       HANIME_BASE_URL: 'https://hanime1.me',
       DOWNLOAD_PATH: '',
       DB_PATH: '',
-      LOG_LEVEL: 'INFO'
+      LOG_LEVEL: 'INFO',
+      MAX_CONCURRENT_DOWNLOADS: 3,
+      DOWNLOAD_SPEED_LIMIT: 0,
+      AUTO_GROUP_BY_SERIES: true,
+      DEFAULT_DOWNLOAD_RESOLUTION: '1080p'
     });
 
     const fetchSettings = async () => {
@@ -256,7 +325,11 @@ export default defineComponent({
           ENABLE_CF_KEEPALIVE: form.ENABLE_CF_KEEPALIVE,
           CF_KEEPALIVE_INTERVAL: form.CF_KEEPALIVE_INTERVAL,
           HANIME_BASE_URL: form.HANIME_BASE_URL,
-          LOG_LEVEL: form.LOG_LEVEL
+          LOG_LEVEL: form.LOG_LEVEL,
+          MAX_CONCURRENT_DOWNLOADS: form.MAX_CONCURRENT_DOWNLOADS,
+          DOWNLOAD_SPEED_LIMIT: form.DOWNLOAD_SPEED_LIMIT,
+          AUTO_GROUP_BY_SERIES: form.AUTO_GROUP_BY_SERIES,
+          DEFAULT_DOWNLOAD_RESOLUTION: form.DEFAULT_DOWNLOAD_RESOLUTION
         });
         if (res.success) {
           ElMessage.success(res.message || '配置更新成功并已即时热加载！');
@@ -475,5 +548,28 @@ export default defineComponent({
   justify-content: flex-end;
   gap: 16px;
   margin-top: 30px;
+}
+
+.two-col-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 20px;
+}
+
+.radio-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.speed-limit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.unit-text {
+  font-size: 14px;
+  color: var(--text-secondary-color, #8e8e93);
 }
 </style>

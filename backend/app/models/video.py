@@ -59,6 +59,7 @@ class VideoDetail(VideoPreview):
     default_video_url: Optional[str] = ""
     stream_urls: List[VideoStreamUrl] = []
     tags: List[VideoTag] = []
+    series_title: Optional[str] = Field(None, description="所属系列名称")
     series_videos: Optional[List[VideoPreview]] = []
     # 基础相关视频（仅包含基本信息）
     basic_related_videos: List[VideoBase] = Field(default_factory=list, description="基础相关视频推荐，仅包含基本信息")
