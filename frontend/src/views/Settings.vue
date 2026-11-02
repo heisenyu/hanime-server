@@ -2,7 +2,7 @@
   <div class="settings-page">
     <div class="settings-header">
       <h1 class="page-title">系统设置</h1>
-      <p class="page-subtitle">配置网络代理、Cloudflare 绕过服务与自动保活机制。保存后即时热加载生效，无需重启服务。</p>
+      <p class="page-subtitle">配置网络代理、Cloudflare 绕过服务与下载偏好设置。保存后即时生效，无需重启服务。</p>
     </div>
 
     <div v-if="loading" class="loading-state">
@@ -24,14 +24,14 @@
           </div>
 
           <div class="card-body">
-            <el-form-item label="启用全局代理 (获取元数据)">
+            <el-form-item label="启用全局代理">
               <div class="switch-row">
                 <el-switch v-model="form.USE_PROXY" active-text="开启" inactive-text="关闭" />
                 <span class="hint-text">境内网络访问 Hanime 资源必须开启代理</span>
               </div>
             </el-form-item>
 
-            <el-form-item label="代理服务器地址 (PROXY_URL)" v-if="form.USE_PROXY">
+            <el-form-item label="代理服务器地址" v-if="form.USE_PROXY">
               <div class="input-with-action">
                 <el-input
                   v-model="form.PROXY_URL"
@@ -55,14 +55,14 @@
 
             <el-divider />
 
-            <el-form-item label="视频下载是否走代理 (USE_DOWNLOAD_PROXY)">
+            <el-form-item label="视频下载走代理">
               <div class="switch-row">
                 <el-switch v-model="form.USE_DOWNLOAD_PROXY" active-text="走代理" inactive-text="直连下载" />
-                <span class="hint-text">视频源文件一般支持直连下载（直连通常速度更快），仅在下载失败时建议开启</span>
+                <span class="hint-text">视频源文件一般支持直连且速度更快，仅在直连经常下载失败时建议开启</span>
               </div>
             </el-form-item>
 
-            <el-form-item label="下载专用代理地址 (DOWNLOAD_PROXY_URL)" v-if="form.USE_DOWNLOAD_PROXY">
+            <el-form-item label="下载专用代理地址" v-if="form.USE_DOWNLOAD_PROXY">
               <el-input
                 v-model="form.DOWNLOAD_PROXY_URL"
                 placeholder="留空则复用上方全局代理地址"
@@ -77,7 +77,7 @@
           <div class="card-header">
             <div class="card-title">
               <el-icon><Lock /></el-icon>
-              <span>Cloudflare Bypass 与后台保活</span>
+              <span>Cloudflare 绕过与保活</span>
             </div>
             <el-tag size="small" :type="form.CLOUDFLARE_BYPASS_SERVICE_URL ? 'success' : 'warning'">
               {{ form.CLOUDFLARE_BYPASS_SERVICE_URL ? '服务已配置' : '未配置服务' }}
@@ -85,7 +85,7 @@
           </div>
 
           <div class="card-body">
-            <el-form-item label="Cloudflare Bypass 服务地址 (CLOUDFLARE_BYPASS_SERVICE_URL)">
+            <el-form-item label="Bypass 服务地址">
               <div class="input-with-action">
                 <el-input
                   v-model="form.CLOUDFLARE_BYPASS_SERVICE_URL"
@@ -105,21 +105,18 @@
                 <el-icon><component :is="cfTestResult.success ? 'CircleCheck' : 'CircleClose'" /></el-icon>
                 <span>{{ cfTestResult.message }}</span>
               </div>
-              <div class="field-tip">
-                用于自动绕过 Cloudflare 5s 盾防护。可使用 Docker 镜像 <code>ghcr.io/sarperavci/cloudflarebypassforscraping:latest</code> 部署。
-              </div>
             </el-form-item>
 
             <el-divider />
 
-            <el-form-item label="启用后台自动心跳保活 (ENABLE_CF_KEEPALIVE)">
+            <el-form-item label="启用后台定时保活">
               <div class="switch-row">
                 <el-switch v-model="form.ENABLE_CF_KEEPALIVE" active-text="开启保活" inactive-text="关闭保活" />
-                <span class="hint-text">后台定时向源站探活，防止 Cookie 过期，避免您在浏览时出现 5~10 秒的等待</span>
+                <span class="hint-text">后台定时向源站探活保持 Cookie 活跃，避免每次访问时出现 5 秒等待</span>
               </div>
             </el-form-item>
 
-            <el-form-item label="保活探活周期 (CF_KEEPALIVE_INTERVAL)" v-if="form.ENABLE_CF_KEEPALIVE">
+            <el-form-item label="保活探活周期" v-if="form.ENABLE_CF_KEEPALIVE">
               <el-select v-model="form.CF_KEEPALIVE_INTERVAL" style="width: 260px;">
                 <el-option :value="300" label="5 分钟 (300 秒)" />
                 <el-option :value="600" label="10 分钟 (600 秒 - 推荐)" />
@@ -135,7 +132,7 @@
           <div class="card-header">
             <div class="card-title">
               <el-icon><Download /></el-icon>
-              <span>下载与任务配置</span>
+              <span>下载偏好设置</span>
             </div>
             <el-tag size="small" type="primary">
               并发上限: {{ form.MAX_CONCURRENT_DOWNLOADS }} 任务
@@ -143,30 +140,30 @@
           </div>
 
           <div class="card-body">
-            <el-form-item label="默认下载分辨率 (DEFAULT_DOWNLOAD_RESOLUTION)">
+            <el-form-item label="默认下载分辨率">
               <div class="radio-row">
                 <el-radio-group v-model="form.DEFAULT_DOWNLOAD_RESOLUTION">
-                  <el-radio-button label="1080p">1080p 超清</el-radio-button>
+                  <el-radio-button label="1080p">1080p 超清 (默认)</el-radio-button>
                   <el-radio-button label="720p">720p 高清</el-radio-button>
                   <el-radio-button label="480p">480p 标清</el-radio-button>
                 </el-radio-group>
-                <span class="hint-text">若部分作品仅提供较低分辨率（如仅有 720p），将自动向下智能降级适配</span>
+                <span class="hint-text">若部分作品仅提供较低分辨率（如仅有 720p），将自动智能降级适配</span>
               </div>
             </el-form-item>
 
             <el-divider />
 
-            <el-form-item label="按系列名称自动创建分组【新功能】 (AUTO_GROUP_BY_SERIES)">
+            <el-form-item label="按系列自动创建分组">
               <div class="switch-row">
                 <el-switch v-model="form.AUTO_GROUP_BY_SERIES" active-text="开启自动归档" inactive-text="保存在根目录" />
-                <span class="hint-text">开启后优先提取官方系列名称自动创建子文件夹；独立单集作品不进行分组</span>
+                <span class="hint-text">开启后将按官方系列名称自动归纳至子文件夹；独立单集作品不进行分组</span>
               </div>
             </el-form-item>
 
             <el-divider />
 
             <div class="two-col-grid">
-              <el-form-item label="最大并发下载任务数 (MAX_CONCURRENT_DOWNLOADS)">
+              <el-form-item label="同时下载数量">
                 <el-input-number
                   v-model="form.MAX_CONCURRENT_DOWNLOADS"
                   :min="1"
@@ -174,10 +171,10 @@
                   :step="1"
                   style="width: 160px;"
                 />
-                <div class="hint-text">超出并发限制的任务将进入排队队列，空闲后自动开始</div>
+                <div class="hint-text">超出并发限制的任务将自动排队，空闲后自动开始</div>
               </el-form-item>
 
-              <el-form-item label="全局下载限速 (DOWNLOAD_SPEED_LIMIT)">
+              <el-form-item label="下载速度限制">
                 <div class="speed-limit-row">
                   <el-input-number
                     v-model="form.DOWNLOAD_SPEED_LIMIT"
@@ -187,46 +184,35 @@
                   />
                   <span class="unit-text">KB/s</span>
                 </div>
-                <div class="hint-text">填写 0 表示不限制下载速度，建议按局域网带宽合理设定</div>
+                <div class="hint-text">0 表示不限速</div>
               </el-form-item>
             </div>
           </div>
         </div>
 
-        <!-- 基础配置与系统路径展示卡片 -->
+        <!-- 基础配置卡片 -->
         <div class="settings-card">
           <div class="card-header">
             <div class="card-title">
               <el-icon><Folder /></el-icon>
-              <span>源站与系统信息</span>
+              <span>基础设置</span>
             </div>
           </div>
 
           <div class="card-body">
-            <el-form-item label="目标源站基础 URL (HANIME_BASE_URL)">
-              <el-input v-model="form.HANIME_BASE_URL" placeholder="https://hanime1.me" />
-            </el-form-item>
+            <div class="two-col-grid">
+              <el-form-item label="源站基础地址">
+                <el-input v-model="form.HANIME_BASE_URL" placeholder="https://hanime1.me" />
+              </el-form-item>
 
-            <div class="info-grid">
-              <div class="info-item">
-                <div class="info-label">下载视频保存目录</div>
-                <div class="info-value"><code>{{ form.DOWNLOAD_PATH }}</code></div>
-              </div>
-              <div class="info-item">
-                <div class="info-label">数据库存储目录</div>
-                <div class="info-value"><code>{{ form.DB_PATH }}</code></div>
-              </div>
-              <div class="info-item">
-                <div class="info-label">日志等级</div>
-                <div class="info-value">
-                  <el-select v-model="form.LOG_LEVEL" size="small" style="width: 120px;">
-                    <el-option value="DEBUG" label="DEBUG" />
-                    <el-option value="INFO" label="INFO" />
-                    <el-option value="WARNING" label="WARNING" />
-                    <el-option value="ERROR" label="ERROR" />
-                  </el-select>
-                </div>
-              </div>
+              <el-form-item label="日志等级">
+                <el-select v-model="form.LOG_LEVEL" style="width: 140px;">
+                  <el-option value="DEBUG" label="DEBUG" />
+                  <el-option value="INFO" label="INFO" />
+                  <el-option value="WARNING" label="WARNING" />
+                  <el-option value="ERROR" label="ERROR" />
+                </el-select>
+              </el-form-item>
             </div>
           </div>
         </div>
@@ -514,33 +500,6 @@ export default defineComponent({
   background-color: rgba(245, 108, 108, 0.12);
   color: #f56c6c;
   border: 1px solid rgba(245, 108, 108, 0.25);
-}
-
-.info-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  background: rgba(0, 0, 0, 0.15);
-  padding: 14px;
-  border-radius: 8px;
-}
-
-.info-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-}
-
-.info-label {
-  color: var(--text-secondary-color, #8e8e93);
-}
-
-.info-value code {
-  background: rgba(255, 255, 255, 0.06);
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 12px;
 }
 
 .actions-bar {
