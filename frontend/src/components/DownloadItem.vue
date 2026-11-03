@@ -49,6 +49,15 @@
           >
             {{ getStatusText() }}
           </el-tag>
+          <el-tag
+            v-if="seriesFolder"
+            size="small"
+            type="info"
+            effect="plain"
+            class="series-tag"
+          >
+            📁 {{ seriesFolder }}
+          </el-tag>
           <span class="meta-date">{{ formatDate(download.created_at) }}</span>
         </div>
         
@@ -235,6 +244,17 @@ const isSelected = computed({
 const toggleSelection = () => {
   downloadStore.toggleSelection(props.download.video_id);
 };
+
+// 计算属性：提取系列分组目录
+const seriesFolder = computed(() => {
+  if (!props.download?.filename) return '';
+  const normalized = props.download.filename.replace(/\\/g, '/');
+  const parts = normalized.split('/');
+  if (parts.length > 1 && parts[0].trim()) {
+    return parts[0].trim();
+  }
+  return '';
+});
 
 // 从文件名中提取有意义的名称（去掉视频ID前缀与系列目录）
 const extractFilename = (filename: string): string => {

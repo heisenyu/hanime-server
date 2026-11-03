@@ -108,7 +108,7 @@
     <!-- 系列视频 -->
     <video-section
         v-if="videoDetail.series_videos && videoDetail.series_videos.length"
-        :title="'系列影片'"
+        :title="videoDetail.series_title ? `系列影片 · ${videoDetail.series_title}` : '系列影片'"
         :videos="videoDetail.series_videos"
         thumbnail-class="portrait"
         item-class="latest-horizontal-item"
@@ -146,7 +146,7 @@
     <!-- 系列视频选择对话框 -->
     <el-dialog
       v-model="seriesDialogVisible" 
-      title="选择系列视频下载" 
+      :title="videoDetail.series_title ? `选择系列视频下载 · ${videoDetail.series_title}` : '选择系列视频下载'" 
       width="80%"
       class="series-download-dialog"
     >

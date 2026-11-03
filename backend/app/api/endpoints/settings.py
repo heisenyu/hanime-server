@@ -142,6 +142,9 @@ async def update_settings(payload: SettingsUpdateRequest):
     # 2. 热重载 CloudflareBypasser（包含重新评估代理和重启保活心跳）
     await cf_bypasser.reload()
 
+    # 3. 关闭下载 HTTP 连接池，确保后续下载任务应用最新的下载代理设置
+    await download_manager.close_http_clients()
+
     return {
         "success": True,
         "message": "配置保存成功并已热加载生效",

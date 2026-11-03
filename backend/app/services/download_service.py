@@ -50,6 +50,7 @@ class DownloadManager:
         self.active_downloads: Dict[str, DownloadProgress] = {}
         self.websocket_connections: Set[WebSocket] = set()
         self.pause_events: Dict[str, asyncio.Event] = {}
+        self.pause_flags: Dict[str, bool] = {}
         self.cancel_events: Dict[str, bool] = {}
         self.file_write_locks: Dict[str, asyncio.Lock] = {}  # 分段下载文件写入锁
         self.video_service = VideoService()
@@ -148,7 +149,7 @@ class DownloadManager:
         async with aiosqlite.connect(self.db_path) as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
-                "SELECT * FROM downloads WHERE status IN ('downloading', 'paused') ORDER BY created_at DESC"
+                "SELECT * FROM downloads WHERE status IN ('downloading', 'paused', 'pending') ORDER BY created_at DESC"
             ) as cursor:
                 rows = await cursor.fetchall()
                 for row in rows:
@@ -182,10 +183,12 @@ class DownloadManager:
                     if row['status'] == DownloadStatus.PAUSED:
                         self.pause_events[video_id] = asyncio.Event()
                         self.pause_events[video_id].clear()
-                    elif row['status'] == DownloadStatus.DOWNLOADING:
+                        self.pause_flags[video_id] = True
+                    elif row['status'] in (DownloadStatus.DOWNLOADING, DownloadStatus.PENDING):
                         self.pause_events[video_id] = asyncio.Event()
                         self.pause_events[video_id].set()
-                        # 重新启动下载
+                        self.pause_flags[video_id] = False
+                        # 重新启动下载（受并发信号量控制）
                         output_path = settings.DOWNLOAD_PATH / row['filename']
                         asyncio.create_task(
                             self.download_file(
@@ -355,6 +358,8 @@ class DownloadManager:
                     await self.simple_download(video_id, url, output_path, total_size, resume)
                     
         except Exception as e:
+            if video_id in self.active_downloads and (self.active_downloads[video_id].status == DownloadStatus.PAUSED or self.pause_flags.get(video_id)):
+                return
             error_message = f"下载失败: {str(e)}"
             if video_id in self.active_downloads:
                 self.active_downloads[video_id].status = DownloadStatus.ERROR
@@ -507,6 +512,11 @@ class DownloadManager:
             update_progress_task.cancel()
             
             # 检查是否所有段都已完成
+            # 检查是否为暂停退出
+            if self.pause_flags.get(video_id) or (video_id in self.active_downloads and self.active_downloads[video_id].status == DownloadStatus.PAUSED):
+                logger.info(f"视频 {video_id} 分段下载已响应暂停并保存分段状态")
+                return
+
             all_completed = all(segment.status == "completed" for segment in segments)
             if all_completed:
                 total_downloaded = total_size
@@ -625,6 +635,21 @@ class DownloadManager:
                                 if self.cancel_events.get(video_id):
                                     return
                                 
+                                # 检查是否被暂停
+                                if self.pause_flags.get(video_id):
+                                    return
+
+                                # 检查是否被暂停
+                                if self.pause_flags.get(video_id):
+                                    if buffer:
+                                        await f.write(buffer)
+                                        downloaded += len(buffer)
+                                    self.active_downloads[video_id].downloaded = downloaded
+                                    await self.update_db(video_id, downloaded=downloaded)
+                                    await self.broadcast_progress(video_id)
+                                    logger.info(f"视频 {video_id} 单线程下载响应暂停并保存进度")
+                                    return
+
                                 # 等待暂停事件
                                 await self.pause_events[video_id].wait()
 
@@ -774,6 +799,10 @@ class DownloadManager:
                         except Exception as chunk_error:
                             raise Exception(f"下载数据时出错: {str(chunk_error)}")
                     
+                    # 若为暂停状态，直接退出
+                    if self.pause_flags.get(video_id) or (video_id in self.active_downloads and self.active_downloads[video_id].status == DownloadStatus.PAUSED):
+                        return
+
                     # 验证下载是否完整
                     if total_size > 0 and downloaded != total_size:
                         raise Exception(f"下载不完整: 已下载 {downloaded} 字节，总大小 {total_size} 字节")
@@ -815,24 +844,55 @@ class DownloadManager:
                 await asyncio.sleep(backoff_time)
 
     async def pause_download(self, video_id: str):
-        """暂停下载"""
-        if video_id in self.pause_events:
-            self.pause_events[video_id].clear()
+        """暂停下载并释放并发槽位"""
+        if video_id in self.active_downloads:
+            self.pause_flags[video_id] = True
+            # 唤醒等待协程以让其主动退出并释放信号量
+            if video_id in self.pause_events:
+                self.pause_events[video_id].set()
             self.active_downloads[video_id].status = DownloadStatus.PAUSED
+            self.active_downloads[video_id].speed = 0.0
             await self.update_db(video_id, status=DownloadStatus.PAUSED)
             await self.broadcast_progress(video_id)
+            logger.info(f"视频 {video_id} 已标记暂停，协程退出后并发槽位将自动释放")
             return True
         return False
 
     async def resume_download(self, video_id: str):
-        """继续下载"""
+        """继续下载（重新排队获取并发槽位并断点续传）"""
+        download_info = self.active_downloads.get(video_id)
+        if not download_info:
+            raw_info = await self.check_existing_download(video_id)
+            if not raw_info:
+                return False
+            url = raw_info['url']
+            filename = raw_info['filename']
+        else:
+            url = download_info.url
+            filename = download_info.filename
+
+        self.pause_flags[video_id] = False
         if video_id in self.pause_events:
             self.pause_events[video_id].set()
-            self.active_downloads[video_id].status = DownloadStatus.DOWNLOADING
-            await self.update_db(video_id, status=DownloadStatus.DOWNLOADING)
-            await self.broadcast_progress(video_id)
-            return True
-        return False
+        else:
+            self.pause_events[video_id] = asyncio.Event()
+            self.pause_events[video_id].set()
+
+        output_path = settings.DOWNLOAD_PATH / filename
+        self.active_downloads[video_id].status = DownloadStatus.PENDING
+        await self.update_db(video_id, status=DownloadStatus.PENDING)
+        await self.broadcast_progress(video_id)
+
+        asyncio.create_task(
+            self.download_file(
+                video_id,
+                url,
+                output_path,
+                resume=True
+            )
+        )
+        logger.info(f"视频 {video_id} 已重新进入下载排队队列")
+        return True
 
     async def retry_download(self, video_id: str):
         """重试下载"""

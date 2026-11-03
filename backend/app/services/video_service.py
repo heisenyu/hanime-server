@@ -4,6 +4,7 @@ from app.models.video import *
 from app.config import settings, logger
 from app.utils.cloudflare_bypass import cf_bypasser
 from app.utils.chinese_converter import to_simplified, convert_dict, convert_list
+from app.utils.ttl_lru_cache import lru_cache
 
 import re
 import json
@@ -361,6 +362,11 @@ class VideoService:
             except ValueError:
                 return 0
 
+    @lru_cache(
+        maxsize=200,
+        ttl=3600,
+        key_builder=lambda *args, **kwargs: f"detail:{args[1] if len(args) > 1 else kwargs.get('video_id')}"
+    )
     async def get_video_detail(self, video_id: str) -> VideoDetail:
         """获取视频详情"""
         try:

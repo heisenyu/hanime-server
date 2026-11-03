@@ -95,7 +95,7 @@ async def get_downloaded_file(video_id: str):
     
     return FileResponse(
         path=file_path,
-        filename=download_info['filename'],
+        filename=os.path.basename(download_info['filename']),
         media_type='video/mp4'
     )
 
